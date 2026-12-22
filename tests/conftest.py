@@ -2,6 +2,7 @@ import re
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,7 +12,7 @@ from sqlalchemy import Engine, create_engine, make_url
 from sqlalchemy.orm import Session
 
 from rapidq.api.main import app
-from rapidq.aws import sqs
+from rapidq.aws import s3, sqs
 from rapidq.db.base import Base
 from rapidq.db.session import get_db
 from rapidq.models import Job, JobPriority, Project, User
@@ -109,6 +110,32 @@ def sqs_messages(monkeypatch: pytest.MonkeyPatch) -> list[SentJobMessage]:
     # Tests must never reach real SQS
     monkeypatch.setattr(sqs, "send_job_message", fake_send)
     return sent
+
+
+@dataclass
+class StoredObject:
+    body: bytes
+    content_type: str
+
+
+@pytest.fixture(autouse=True)
+def bucket(monkeypatch: pytest.MonkeyPatch) -> dict[str, StoredObject]:
+    objects: dict[str, StoredObject] = {}
+
+    def object_size(key: str) -> int | None:
+        return len(objects[key].body) if key in objects else None
+
+    def download_file(key: str, destination: Path) -> None:
+        destination.write_bytes(objects[key].body)
+
+    def upload_file(source: Path, key: str, content_type: str) -> None:
+        objects[key] = StoredObject(source.read_bytes(), content_type)
+
+    # Tests must never reach real S3
+    monkeypatch.setattr(s3, "object_size", object_size)
+    monkeypatch.setattr(s3, "download_file", download_file)
+    monkeypatch.setattr(s3, "upload_file", upload_file)
+    return objects
 
 
 LoginAs = Callable[[str], dict[str, str]]

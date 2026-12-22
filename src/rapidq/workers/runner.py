@@ -18,7 +18,7 @@ from rapidq.handlers.catalog import (
     PermanentJobError,
     get_job_type,
 )
-from rapidq.handlers.registry import HANDLERS
+from rapidq.handlers.registry import get_handler
 from rapidq.models import Job, JobAttempt, JobStatus, Project
 from rapidq.services.jobs import enqueue_job
 from rapidq.workers.policies import (
@@ -230,17 +230,18 @@ def process_job(
     if remaining_seconds is not None:
         budget = min(budget, remaining_seconds - LAMBDA_SAFETY_MARGIN_SECONDS)
     spec = get_job_type(job.type)
-    handler = HANDLERS.get(job.type)
+    handler = get_handler(job.type)
     try:
         if spec is None or handler is None:
             raise PermanentJobError(f"No handler registered for job type '{job.type}'")
         payload = spec.payload_model.model_validate(job.payload)
         ctx = JobContext(
-            job.id,
-            job.attempts,
-            _cancel_checker(db, job.id),
-            job.checkpoint,
-            time.monotonic() + budget,
+            job_id=job.id,
+            project_id=job.project_id,
+            attempt=job.attempts,
+            is_cancel_requested=_cancel_checker(db, job.id),
+            checkpoint=job.checkpoint,
+            deadline=time.monotonic() + budget,
         )
         with time_limit(max(budget, 1.0)):
             result = handler(payload, ctx)

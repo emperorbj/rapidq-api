@@ -36,12 +36,13 @@ def test_worker_type_with_no_history(
     assert response.status_code == 200
     assert response.json() == [
         {
-            "worker_type": "data",
+            "worker_type": worker_type,
             "last_seen_at": None,
             "running_jobs": 0,
             "invocations_last_hour": 0,
             "outcomes_last_hour": {},
         }
+        for worker_type in ("data", "documents", "images", "email")
     ]
 
 
@@ -56,7 +57,9 @@ def test_worker_status_summarises_recent_activity(
     make_job(status=JobStatus.ACTIVE)
     make_job(status=JobStatus.QUEUED)
 
-    (data,) = client.get("/v1/workers", headers=key_headers).json()
+    data, *others = client.get("/v1/workers", headers=key_headers).json()
+    assert data["worker_type"] == "data"
+    assert all(other["invocations_last_hour"] == 0 for other in others)
     assert datetime.fromisoformat(data["last_seen_at"]) == latest.started_at
     assert data["running_jobs"] == 1
     assert data["invocations_last_hour"] == 4

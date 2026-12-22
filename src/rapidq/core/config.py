@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     aws_profile: str | None = None
     # e.g. https://sqs.eu-north-1.amazonaws.com/123456789012/rapidq-
     sqs_queue_url_prefix: str | None = None
+    # Holds job input and output files under {project_id}/
+    s3_bucket_name: str | None = None
 
     @field_validator("database_url", "migration_database_url")
     @classmethod

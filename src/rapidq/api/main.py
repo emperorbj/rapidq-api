@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from rapidq.api.routes import auth, jobs, projects, workers
+from rapidq.api.routes import auth, files, jobs, projects, workers
 from rapidq.core.config import get_settings, require_jwt_secret
 from rapidq.core.errors import AppError
 
@@ -13,6 +13,7 @@ app.include_router(auth.router)
 app.include_router(projects.router)
 app.include_router(jobs.router)
 app.include_router(workers.router)
+app.include_router(files.router)
 
 
 @app.exception_handler(AppError)

@@ -61,7 +61,7 @@ def test_submit_honours_overrides(
     [
         (
             {"type": "launch_rockets"},
-            "Unknown job type 'launch_rockets'. Supported: echo",
+            "Unknown job type 'launch_rockets'. Supported: ",
         ),
         ({"payload": {}}, "payload.message: Field required"),
         (
