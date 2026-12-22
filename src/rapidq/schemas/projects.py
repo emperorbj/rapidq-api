@@ -18,6 +18,8 @@ class ProjectResponse(BaseModel):
 
     id: uuid.UUID
     name: str
+    submit_rate_per_minute: int
+    max_concurrent_jobs: int
     created_at: datetime
 
 

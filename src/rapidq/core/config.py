@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     brevo_sender_name: str = "rapidq"
 
     aws_region: str = "eu-north-1"
+    # Which worker type a worker Lambda serves; each worker function sets its own
+    worker_type: str = "data"
     # Local dev only; on Lambda credentials come from the function's IAM role
     aws_profile: str | None = None
     # e.g. https://sqs.eu-north-1.amazonaws.com/123456789012/rapidq-

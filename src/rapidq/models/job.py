@@ -92,6 +92,8 @@ class Job(Base):
     max_attempts: Mapped[int] = mapped_column(Integer)
     timeout_seconds: Mapped[int] = mapped_column(Integer)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Progress saved by a job split into chunks; handed back to its next run
+    checkpoint: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # App-side default so jobs created in one transaction still get distinct, ordered timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, server_default=func.now()

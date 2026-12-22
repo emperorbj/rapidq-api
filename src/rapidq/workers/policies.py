@@ -8,6 +8,8 @@ from types import FrameType
 from rapidq.aws.sqs import MAX_DELAY_SECONDS
 
 BASE_DELAY_SECONDS = 10
+# Wait before re-trying a job whose project is already running its maximum
+THROTTLE_DELAY_SECONDS = (10, 30)
 
 
 class JobTimeoutError(Exception):
@@ -18,6 +20,11 @@ def retry_delay_seconds(attempt: int, rng: Callable[[], float] = random.random) 
     # "Full jitter": a random delay up to the exponential ceiling spreads retries apart
     ceiling = min(MAX_DELAY_SECONDS, BASE_DELAY_SECONDS * 2 ** (attempt - 1))
     return int(rng() * ceiling)
+
+
+def throttle_delay_seconds(rng: Callable[[], float] = random.random) -> int:
+    low, high = THROTTLE_DELAY_SECONDS
+    return low + int(rng() * (high - low))
 
 
 @contextmanager

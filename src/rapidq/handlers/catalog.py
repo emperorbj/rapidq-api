@@ -1,7 +1,8 @@
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,11 +24,25 @@ class JobContext:
     job_id: uuid.UUID
     attempt: int
     is_cancel_requested: Callable[[], bool]
+    # Progress saved by this job's previous run, or None on its first run
+    checkpoint: dict[str, Any] | None
+    # time.monotonic() value at which this run's time budget ends
+    deadline: float
 
     def raise_if_cancelled(self) -> None:
         # Each call is a database query, so call it between units of work, not in tight loops
         if self.is_cancel_requested():
             raise JobCancelledError("Job was cancelled while running")
+
+    def remaining_seconds(self) -> float:
+        return self.deadline - time.monotonic()
+
+
+@dataclass(frozen=True)
+class Continuation:
+    """Return from a handler to save progress and resume in a fresh invocation."""
+
+    checkpoint: dict[str, Any]
 
 
 class EchoPayload(BaseModel):
@@ -35,6 +50,8 @@ class EchoPayload(BaseModel):
 
     message: str = Field(min_length=1, max_length=1000)
     sleep_seconds: float = Field(default=0, ge=0, le=60)
+    # Each step sleeps sleep_seconds; long runs are split into chunks between steps
+    steps: int = Field(default=1, ge=1, le=100)
     # Lets you exercise the failure path end to end
     fail: bool = False
 
@@ -57,7 +74,7 @@ JOB_TYPES: dict[str, JobTypeSpec] = {
     for spec in (
         JobTypeSpec(
             name="echo",
-            description="Diagnostic job: waits sleep_seconds, then returns the message (or fails if fail=true).",
+            description="Diagnostic job: waits sleep_seconds per step for `steps` steps, then returns the message (or fails if fail=true).",
             worker_type="data",
             payload_model=EchoPayload,
             default_timeout_seconds=30,

@@ -134,6 +134,22 @@ def auth_headers(login_as: LoginAs) -> dict[str, str]:
     return login_as("owner@example.com")
 
 
+def make_api_key(
+    client: TestClient, user_headers: dict[str, str], name: str
+) -> dict[str, str]:
+    project = client.post("/v1/projects", json={"name": name}, headers=user_headers)
+    project_id = project.json()["data"]["id"]
+    key = client.post(
+        f"/v1/projects/{project_id}/api-keys", json={"name": "ci"}, headers=user_headers
+    )
+    return {"X-API-Key": key.json()["data"]["key"]}
+
+
+@pytest.fixture
+def key_headers(client: TestClient, auth_headers: dict[str, str]) -> dict[str, str]:
+    return make_api_key(client, auth_headers, "Billing")
+
+
 MakeJob = Callable[..., Job]
 
 

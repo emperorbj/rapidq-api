@@ -9,25 +9,9 @@ from sqlalchemy.orm import Session
 from rapidq.aws import sqs
 from rapidq.models import ApiKey, Job, JobPriority, JobStatus
 from rapidq.schemas.jobs import MAX_PAYLOAD_BYTES
-from tests.conftest import LoginAs
+from tests.conftest import LoginAs, make_api_key
 
 ECHO = {"type": "echo", "payload": {"message": "hello"}}
-
-
-def make_api_key(
-    client: TestClient, user_headers: dict[str, str], name: str
-) -> dict[str, str]:
-    project = client.post("/v1/projects", json={"name": name}, headers=user_headers)
-    project_id = project.json()["data"]["id"]
-    key = client.post(
-        f"/v1/projects/{project_id}/api-keys", json={"name": "ci"}, headers=user_headers
-    )
-    return {"X-API-Key": key.json()["data"]["key"]}
-
-
-@pytest.fixture
-def key_headers(client: TestClient, auth_headers: dict[str, str]) -> dict[str, str]:
-    return make_api_key(client, auth_headers, "Billing")
 
 
 def submit(
@@ -49,7 +33,12 @@ def test_submit_applies_catalog_defaults(
     assert job["status"] == "queued"
     assert job["priority"] == "normal"
     assert job["max_attempts"] == 3 and job["timeout_seconds"] == 30
-    assert job["payload"] == {"message": "hello", "sleep_seconds": 0, "fail": False}
+    assert job["payload"] == {
+        "message": "hello",
+        "sleep_seconds": 0,
+        "steps": 1,
+        "fail": False,
+    }
     assert job["enqueued_at"] is not None
     assert job["attempts"] == 0 and job["attempt_history"] == []
 
@@ -147,6 +136,7 @@ def test_get_job(client: TestClient, key_headers: dict[str, str]) -> None:
     assert response.json()["payload"] == {
         "message": "hello",
         "sleep_seconds": 0,
+        "steps": 1,
         "fail": False,
     }
     assert (

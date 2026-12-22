@@ -4,10 +4,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from rapidq.entrypoints import worker
-from rapidq.models import Job, JobStatus
+from rapidq.models import Job, JobStatus, WorkerInvocation
 from rapidq.workers.runner import Outcome, process_job
 from tests.conftest import MakeJob
 
@@ -24,7 +25,7 @@ def test_successful_job_completes_with_result(db: Session, make_job: MakeJob) ->
     assert process_job(db, job.id, worker_id="req-1") == Outcome.COMPLETED
     stored = refreshed(db, job)
     assert stored.status == JobStatus.COMPLETED
-    assert stored.result == {"message": "hi", "slept_seconds": 0}
+    assert stored.result == {"message": "hi", "steps": 1, "slept_seconds": 0}
     assert stored.attempts == 1 and stored.completed_at is not None
     (attempt,) = stored.attempt_history
     assert (attempt.attempt_no, attempt.worker_id, attempt.error) == (1, "req-1", None)
@@ -85,12 +86,12 @@ def test_lambda_handler_reports_only_bad_messages(
 
 
 def test_lambda_handler_returns_message_on_infrastructure_error(
-    make_job: MakeJob, monkeypatch: pytest.MonkeyPatch
+    db: Session, make_job: MakeJob, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken_process(*_: Any, **__: Any) -> Outcome:
         raise ConnectionError("database unreachable")
 
-    monkeypatch.setattr(worker, "SessionLocal", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(worker, "SessionLocal", lambda: contextlib.nullcontext(db))
     monkeypatch.setattr(worker, "process_job", broken_process)
     job = make_job()
     response = worker.handler(
@@ -98,3 +99,26 @@ def test_lambda_handler_returns_message_on_infrastructure_error(
         SimpleNamespace(aws_request_id="r"),
     )
     assert response == {"batchItemFailures": [{"itemIdentifier": "m0"}]}
+    invocation = db.scalars(select(WorkerInvocation)).one()
+    assert invocation.outcome == "error" and invocation.finished_at is not None
+
+
+def test_lambda_handler_records_each_invocation(
+    db: Session, make_job: MakeJob, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(worker, "SessionLocal", lambda: contextlib.nullcontext(db))
+    job = make_job()
+    context = SimpleNamespace(
+        aws_request_id="req-1",
+        function_name="rapidq-data-worker",
+        function_version="$LATEST",
+    )
+    worker.handler(sqs_event(json.dumps({"job_id": str(job.id)})), context)
+
+    invocation = db.scalars(select(WorkerInvocation)).one()
+    assert (invocation.worker_type, invocation.request_id) == ("data", "req-1")
+    assert invocation.function_name == "rapidq-data-worker"
+    assert invocation.function_version == "$LATEST"
+    assert invocation.job_id == job.id and invocation.outcome == "completed"
+    assert invocation.finished_at is not None
+    assert invocation.finished_at >= invocation.started_at

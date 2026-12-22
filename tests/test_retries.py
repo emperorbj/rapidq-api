@@ -279,7 +279,12 @@ def test_maintenance_handler_reports_counts(
     make_job(created_at=datetime.now(UTC) - timedelta(minutes=5))
     result = maintenance_entrypoint.handler({}, None)
     # The recovered job is re-enqueued directly, so only the lost job counts as re-sent
-    assert result == {"recovered_stalled": 1, "resent_unenqueued": 1}
+    assert result == {
+        "recovered_stalled": 1,
+        "resent_unenqueued": 1,
+        "pruned_invocations": 0,
+        "pruned_rate_limit_windows": 0,
+    }
 
 
 # --- manual retry endpoint ---------------------------------------------------

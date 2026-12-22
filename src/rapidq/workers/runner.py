@@ -1,29 +1,38 @@
 import logging
+import time
 import traceback
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from rapidq.handlers.catalog import (
+    Continuation,
     JobCancelledError,
     JobContext,
     PermanentJobError,
     get_job_type,
 )
 from rapidq.handlers.registry import HANDLERS
-from rapidq.models import Job, JobAttempt, JobStatus
+from rapidq.models import Job, JobAttempt, JobStatus, Project
 from rapidq.services.jobs import enqueue_job
-from rapidq.workers.policies import alarm_deferred, retry_delay_seconds, time_limit
+from rapidq.workers.policies import (
+    alarm_deferred,
+    retry_delay_seconds,
+    throttle_delay_seconds,
+    time_limit,
+)
 
 logger = logging.getLogger(__name__)
 
 CLAIMABLE_STATUSES = (JobStatus.QUEUED, JobStatus.RETRYING)
 MAX_ERROR_LENGTH = 4000
+CANCELLED_ERROR = "Cancelled by request while running"
 # Extra time past the job timeout before the sweep may declare a job stalled
 LOCK_GRACE = timedelta(seconds=60)
 # Stop the job this long before Lambda's own hard timeout so we can still record the result
@@ -33,12 +42,49 @@ NON_RETRYABLE_ERRORS = (PermanentJobError, ValidationError)
 
 class Outcome(StrEnum):
     COMPLETED = "completed"
+    CONTINUED = "continued"
     RETRYING = "retrying"
     DEAD = "dead"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    THROTTLED = "throttled"
     SKIPPED = "skipped"
     LOST_LOCK = "lost_lock"
+
+
+def _project_at_capacity(db: Session, job_id: uuid.UUID) -> bool:
+    # Locking the project row serialises claims, so two workers can't both take the last slot
+    project = db.execute(
+        select(Project.id, Project.max_concurrent_jobs)
+        .join(Job, Job.project_id == Project.id)
+        .where(Job.id == job_id)
+        .with_for_update(of=Project)
+    ).first()
+    if project is None:
+        return False
+    running = db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(Job.project_id == project.id, Job.status == JobStatus.ACTIVE)
+    )
+    return (running or 0) >= project.max_concurrent_jobs
+
+
+def _throttle(db: Session, job_id: uuid.UUID) -> Outcome:
+    # Put the job back for later without using an attempt
+    delay = throttle_delay_seconds()
+    job = db.scalar(
+        update(Job)
+        .where(Job.id == job_id, Job.status.in_(CLAIMABLE_STATUSES))
+        .values(run_at=datetime.now(UTC) + timedelta(seconds=delay), enqueued_at=None)
+        .returning(Job)
+    )
+    db.commit()
+    if job is None:
+        return Outcome.SKIPPED
+    enqueue_job(db, job)
+    logger.info("Job %s throttled: project at its concurrency limit", job_id)
+    return Outcome.THROTTLED
 
 
 def _claim(
@@ -130,6 +176,29 @@ def finish_failed_attempt(
     return outcome
 
 
+def _continue_later(
+    db: Session, job: Job, attempt: JobAttempt, checkpoint: dict[str, Any]
+) -> Outcome:
+    now = datetime.now(UTC)
+    attempt.finished_at = now
+    job.checkpoint = checkpoint
+    job.locked_by = None
+    job.locked_until = None
+    if job.cancel_requested_at is not None:
+        attempt.error = CANCELLED_ERROR
+        job.status, job.completed_at = JobStatus.CANCELLED, now
+        db.commit()
+        return Outcome.CANCELLED
+    job.status = JobStatus.QUEUED
+    # The chunk succeeded, so the next chunk gets a full set of retries
+    job.attempts = 0
+    job.enqueued_at = None
+    db.commit()
+    enqueue_job(db, job)
+    logger.info("Job %s saved a checkpoint and will continue", job.id)
+    return Outcome.CONTINUED
+
+
 def _cancel_checker(db: Session, job_id: uuid.UUID) -> Callable[[], bool]:
     def is_cancel_requested() -> bool:
         with alarm_deferred():
@@ -149,6 +218,8 @@ def process_job(
     worker_id: str,
     remaining_seconds: float | None = None,
 ) -> Outcome:
+    if _project_at_capacity(db, job_id):
+        return _throttle(db, job_id)
     claimed = _claim(db, job_id, worker_id)
     if claimed is None:
         logger.info("Skipping job %s: not in a claimable state", job_id)
@@ -164,7 +235,13 @@ def process_job(
         if spec is None or handler is None:
             raise PermanentJobError(f"No handler registered for job type '{job.type}'")
         payload = spec.payload_model.model_validate(job.payload)
-        ctx = JobContext(job.id, job.attempts, _cancel_checker(db, job.id))
+        ctx = JobContext(
+            job.id,
+            job.attempts,
+            _cancel_checker(db, job.id),
+            job.checkpoint,
+            time.monotonic() + budget,
+        )
         with time_limit(max(budget, 1.0)):
             result = handler(payload, ctx)
     except Exception as exc:
@@ -174,7 +251,7 @@ def process_job(
             db.rollback()
             return Outcome.LOST_LOCK
         if isinstance(exc, JobCancelledError):
-            error = "Cancelled by request while running"
+            error = CANCELLED_ERROR
         else:
             error = "".join(traceback.format_exception(exc))
         return finish_failed_attempt(
@@ -187,9 +264,12 @@ def process_job(
         )
         db.rollback()
         return Outcome.LOST_LOCK
+    if isinstance(result, Continuation):
+        return _continue_later(db, job, attempt, result.checkpoint)
     now = datetime.now(UTC)
     job.status = JobStatus.COMPLETED
     job.result = result
+    job.checkpoint = None
     job.completed_at = now
     job.locked_by = None
     job.locked_until = None

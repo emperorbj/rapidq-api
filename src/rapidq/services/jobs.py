@@ -14,6 +14,7 @@ from rapidq.core.errors import ConflictError, InvalidRequestError, NotFoundError
 from rapidq.handlers.catalog import get_job_type
 from rapidq.models import Job, JobStatus
 from rapidq.schemas.jobs import JobCreate
+from rapidq.services.rate_limits import count_submission
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,7 @@ def submit_job(
     spec = get_job_type(request.type)
     if spec is None:
         raise InvalidRequestError(f"Unknown job type '{request.type}'")
+    count_submission(db, project_id)
     job = Job(
         project_id=project_id,
         api_key_id=api_key_id,

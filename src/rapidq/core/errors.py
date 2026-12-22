@@ -1,5 +1,6 @@
 class AppError(Exception):
     status_code = 400
+    headers: dict[str, str] | None = None
 
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
@@ -17,6 +18,10 @@ class ConflictError(AppError):
 class AuthenticationError(AppError):
     status_code = 401
 
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.headers = {"WWW-Authenticate": "Bearer"}
+
 
 class ForbiddenError(AppError):
     status_code = 403
@@ -28,3 +33,11 @@ class EmailDeliveryError(AppError):
 
 class InvalidRequestError(AppError):
     status_code = 422
+
+
+class RateLimitError(AppError):
+    status_code = 429
+
+    def __init__(self, detail: str, retry_after_seconds: int) -> None:
+        super().__init__(detail)
+        self.headers = {"Retry-After": str(retry_after_seconds)}

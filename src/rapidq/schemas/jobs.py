@@ -99,6 +99,7 @@ class JobSummaryResponse(BaseModel):
 class JobResponse(JobSummaryResponse):
     payload: dict[str, Any]
     result: dict[str, Any] | None
+    checkpoint: dict[str, Any] | None
     timeout_seconds: int
     enqueued_at: datetime | None
     # When the job is due: its requested start time or its next retry
