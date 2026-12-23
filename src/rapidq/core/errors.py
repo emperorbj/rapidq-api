@@ -31,6 +31,14 @@ class EmailDeliveryError(AppError):
     status_code = 503
 
 
+class EmailRejectedError(EmailDeliveryError):
+    """The provider refused this message, so sending it again won't help."""
+
+
+class EmailOutcomeUnknownError(EmailDeliveryError):
+    """The request reached the provider but no answer came back; it may have been sent."""
+
+
 class InvalidRequestError(AppError):
     status_code = 422
 

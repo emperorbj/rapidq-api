@@ -1,3 +1,4 @@
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -7,6 +8,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy.orm import Session
 
 # Each worker type is its own Lambda with its own queues (PRD §5.4)
 WorkerType = Literal["data", "documents", "images", "email"]
@@ -32,6 +34,8 @@ class JobContext:
     checkpoint: dict[str, Any] | None
     # time.monotonic() value at which this run's time budget ends
     deadline: float
+    # For handlers that record progress as they go (email); commit what you write
+    db: Session
 
     def raise_if_cancelled(self) -> None:
         # Each call is a database query, so call it between units of work, not in tight loops
@@ -313,6 +317,7 @@ class GenerateCsvReportPayload(BaseModel):
 
 # Names usable as {{placeholders}} in .docx templates
 FieldName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")]
+PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 FieldValues = dict[FieldName, Annotated[str, Field(max_length=5000)]]
 
 
@@ -478,6 +483,84 @@ class GenerateThumbnailPayload(ImagePayload):
     def sizes_unique(self) -> Self:
         if len(set(self.sizes)) != len(self.sizes):
             raise ValueError("sizes must be unique")
+        return self
+
+
+EmailAddress = Annotated[
+    str, Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+]
+# Line breaks in a subject or name could inject extra email headers
+OneLine = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")]
+MAX_RECIPIENTS = 1000
+BUILT_IN_EMAIL_FIELDS = {"email", "name"}
+
+
+class Recipient(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailAddress
+    name: OneLine | None = None
+    # Values for {{placeholders}} in the subject, text and html
+    fields: FieldValues = Field(default_factory=dict, max_length=50)
+
+    @model_validator(mode="after")
+    def fields_do_not_shadow(self) -> Self:
+        clashes = sorted(set(self.fields) & BUILT_IN_EMAIL_FIELDS)
+        if clashes:
+            raise ValueError(f"fields reuse built-in names: {clashes}")
+        return self
+
+    def values(self) -> dict[str, str]:
+        name = {"name": self.name} if self.name else {}
+        return {"email": self.email, **name, **self.fields}
+
+
+class EmailContent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: OneLine
+    text: str = Field(min_length=1, max_length=100_000)
+    html: str | None = Field(default=None, max_length=200_000)
+    reply_to: EmailAddress | None = None
+
+    def check_recipients(self, recipients: list[Recipient]) -> None:
+        # Checked at submission so a job never stops halfway on a missing value
+        texts = (self.subject, self.text, self.html or "")
+        needed = {m.group(1) for t in texts for m in PLACEHOLDER.finditer(t)}
+        for i, recipient in enumerate(recipients):
+            missing = sorted(needed - recipient.values().keys())
+            if missing:
+                raise ValueError(
+                    f"recipient {i} ({recipient.email}) needs values for: {missing}"
+                )
+
+
+class SendEmailPayload(EmailContent):
+    to: EmailAddress
+    name: OneLine | None = None
+    fields: FieldValues = Field(default_factory=dict, max_length=50)
+
+    def recipient(self) -> Recipient:
+        return Recipient(email=self.to, name=self.name, fields=self.fields)
+
+    @model_validator(mode="after")
+    def placeholders_have_values(self) -> Self:
+        self.check_recipients([self.recipient()])
+        return self
+
+
+class SendBulkEmailPayload(EmailContent):
+    recipients: list[Recipient] = Field(min_length=1, max_length=MAX_RECIPIENTS)
+
+    @model_validator(mode="after")
+    def recipients_valid(self) -> Self:
+        seen: set[str] = set()
+        for recipient in self.recipients:
+            address = recipient.email.lower()
+            if address in seen:
+                raise ValueError(f"{recipient.email} is listed more than once")
+            seen.add(address)
+        self.check_recipients(self.recipients)
         return self
 
 
@@ -674,6 +757,26 @@ JOB_TYPES: dict[str, JobTypeSpec] = {
             payload_model=GenerateThumbnailPayload,
             default_timeout_seconds=60,
             max_timeout_seconds=100,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="send_email",
+            description="Sends one email, with optional {{placeholders}} filled in.",
+            worker_type="email",
+            payload_model=SendEmailPayload,
+            default_timeout_seconds=30,
+            max_timeout_seconds=60,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="send_bulk_email",
+            description="Sends personalised emails to up to 1,000 recipients in throttled batches, with per-recipient status.",
+            worker_type="email",
+            payload_model=SendBulkEmailPayload,
+            default_timeout_seconds=240,
+            max_timeout_seconds=270,
             default_max_attempts=3,
             idempotent=True,
         ),

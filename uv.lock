@@ -1951,6 +1951,9 @@ documents = [
     { name = "python-docx" },
     { name = "reportlab" },
 ]
+email = [
+    { name = "httpx" },
+]
 images = [
     { name = "pillow" },
 ]
@@ -1988,6 +1991,7 @@ documents = [
     { name = "python-docx", specifier = ">=1.1" },
     { name = "reportlab", specifier = ">=4" },
 ]
+email = [{ name = "httpx", specifier = ">=0.28" }]
 images = [{ name = "pillow", specifier = ">=11" }]
 
 [[package]]

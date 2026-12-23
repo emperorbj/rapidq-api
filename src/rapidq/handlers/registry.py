@@ -26,6 +26,8 @@ HANDLER_PATHS: dict[str, str] = {
     "compress_image": "rapidq.handlers.images:compress_image",
     "convert_image": "rapidq.handlers.images:convert_image",
     "generate_thumbnail": "rapidq.handlers.images:generate_thumbnail",
+    "send_email": "rapidq.handlers.email:send_email",
+    "send_bulk_email": "rapidq.handlers.email:send_bulk_email",
 }
 
 # Loaded handlers; tests put stand-ins here

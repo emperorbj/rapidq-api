@@ -50,6 +50,9 @@ dev = [
 images = [
     "pillow>=11",
 ]
+email = [
+    "httpx>=0.28",
+]
 
 [tool.uv]
 # Local development and tests get every group

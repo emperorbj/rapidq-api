@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
 DEFAULT_SUBMIT_RATE_PER_MINUTE = 60
 DEFAULT_MAX_CONCURRENT_JOBS = 5
+# The Brevo free tier allows 300 a day for the whole account
+DEFAULT_DAILY_EMAIL_LIMIT = 100
 
 
 class Project(Base):
@@ -29,6 +31,9 @@ class Project(Base):
         UniqueConstraint("owner_id", "name"),
         CheckConstraint("submit_rate_per_minute > 0", name="submit_rate_positive"),
         CheckConstraint("max_concurrent_jobs > 0", name="max_concurrent_positive"),
+        CheckConstraint(
+            "daily_email_limit >= 0", name="daily_email_limit_not_negative"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -46,6 +51,11 @@ class Project(Base):
         Integer,
         default=DEFAULT_MAX_CONCURRENT_JOBS,
         server_default=str(DEFAULT_MAX_CONCURRENT_JOBS),
+    )
+    daily_email_limit: Mapped[int] = mapped_column(
+        Integer,
+        default=DEFAULT_DAILY_EMAIL_LIMIT,
+        server_default=str(DEFAULT_DAILY_EMAIL_LIMIT),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

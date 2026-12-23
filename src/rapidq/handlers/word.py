@@ -16,6 +16,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from rapidq.handlers.catalog import (
+    PLACEHOLDER,
     CellValue,
     GenerateEmploymentContractPayload,
     GenerateOfferLetterPayload,
@@ -29,7 +30,6 @@ from rapidq.handlers.catalog import (
 from rapidq.handlers.files import download_input, upload_output
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 # Characters XML 1.0 forbids; python-docx crashes on them, so they are dropped
 _XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 SAMPLE_NOTICE = (

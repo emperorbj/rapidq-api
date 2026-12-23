@@ -242,12 +242,15 @@ def process_job(
             is_cancel_requested=_cancel_checker(db, job.id),
             checkpoint=job.checkpoint,
             deadline=time.monotonic() + budget,
+            db=db,
         )
         with time_limit(max(budget, 1.0)):
             result = handler(payload, ctx)
     except Exception as exc:
         # Anything the job's own code raises fails the attempt; our DB writes stay outside this try
         logger.exception("Job %s attempt %s raised", job.id, job.attempts)
+        # Drop anything the handler wrote but didn't commit
+        db.rollback()
         if not _still_owned(db, job, worker_id):
             db.rollback()
             return Outcome.LOST_LOCK
