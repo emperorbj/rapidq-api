@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # Browser origins allowed to call the API, e.g. ["http://localhost:3000"]
     cors_origins: list[str] = []
 
+    # Unset means Sentry stays off
+    sentry_dsn: SecretStr | None = None
+
     @field_validator("database_url", "migration_database_url")
     @classmethod
     def use_psycopg_driver(cls, url: str | None) -> str | None:

@@ -1,7 +1,7 @@
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,13 +14,15 @@ from rapidq.core.errors import (
 from rapidq.core.security import (
     burn_password_check,
     generate_otp,
+    generate_reset_token,
     hash_otp,
     hash_password,
+    hash_reset_token,
     otp_matches,
     verify_password,
 )
 from rapidq.db.base import violated_constraint
-from rapidq.models import EmailVerificationCode, User
+from rapidq.models import EmailVerificationCode, PasswordResetToken, User
 from rapidq.services import email as email_service
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,7 @@ logger = logging.getLogger(__name__)
 OTP_TTL = timedelta(minutes=10)
 OTP_MAX_ATTEMPTS = 5
 OTP_RESEND_COOLDOWN = timedelta(seconds=60)
+RESET_TOKEN_TTL = timedelta(minutes=30)
 
 
 class InvalidVerificationCodeError(AppError):
@@ -35,6 +38,13 @@ class InvalidVerificationCodeError(AppError):
 
     def __init__(self) -> None:
         super().__init__("Invalid or expired verification code")
+
+
+class InvalidResetTokenError(AppError):
+    status_code = 400
+
+    def __init__(self) -> None:
+        super().__init__("Invalid or expired password reset code")
 
 
 def normalize_email(email: str) -> str:
@@ -129,3 +139,58 @@ def verify_email(db: Session, email: str, code: str) -> User:
     db.delete(record)
     db.commit()
     return user
+
+
+def request_password_reset(db: Session, email: str) -> None:
+    user = _get_user_by_email(db, email)
+    if user is None:
+        return
+    token = generate_reset_token()
+    # merge() inserts or overwrites, so only the newest token works
+    db.merge(
+        PasswordResetToken(
+            user_id=user.id,
+            token_hash=hash_reset_token(token),
+            expires_at=datetime.now(UTC) + RESET_TOKEN_TTL,
+        )
+    )
+    db.commit()
+    minutes = int(RESET_TOKEN_TTL.total_seconds() // 60)
+    ignore = (
+        "If you didn't ask for this, ignore this email; your password is unchanged."
+    )
+    try:
+        email_service.send_email(
+            to=user.email,
+            subject="Reset your rapidq password",
+            text=f"Your password reset code is {token}\n"
+            f"It expires in {minutes} minutes. {ignore}",
+            html=f"<p>Your password reset code is <strong>{token}</strong></p>"
+            f"<p>It expires in {minutes} minutes. {ignore}</p>",
+        )
+    except EmailDeliveryError:
+        # An error reply here would reveal that the account exists
+        logger.exception("Password reset email failed for user %s", user.id)
+
+
+def reset_password(db: Session, token: str, new_password: str) -> None:
+    # Deleting the row claims the token, so two requests can't both use it
+    user_id = db.scalar(
+        delete(PasswordResetToken)
+        .where(
+            PasswordResetToken.token_hash == hash_reset_token(token),
+            PasswordResetToken.expires_at > datetime.now(UTC),
+        )
+        .returning(PasswordResetToken.user_id)
+    )
+    user = db.get(User, user_id) if user_id else None
+    if user is None:
+        db.rollback()
+        raise InvalidResetTokenError()
+    now = datetime.now(UTC)
+    user.password_hash = hash_password(new_password)
+    # Whole seconds, like a JWT's issue time, so logging in right after a reset works
+    user.password_changed_at = now.replace(microsecond=0)
+    # The token was emailed, so using it also proves the user owns the address
+    user.email_verified_at = user.email_verified_at or now
+    db.commit()

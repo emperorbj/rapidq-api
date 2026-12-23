@@ -49,7 +49,13 @@ def create_access_token(user_id: uuid.UUID) -> tuple[str, int]:
     return token, expires_in
 
 
-def decode_access_token(token: str) -> uuid.UUID | None:
+@dataclass(frozen=True)
+class AccessToken:
+    user_id: uuid.UUID
+    issued_at: datetime
+
+
+def decode_access_token(token: str) -> AccessToken | None:
     try:
         claims = jwt.decode(
             token,
@@ -57,7 +63,10 @@ def decode_access_token(token: str) -> uuid.UUID | None:
             algorithms=[JWT_ALGORITHM],
             options={"require": ["sub", "exp", "iat"]},
         )
-        return uuid.UUID(claims["sub"])
+        return AccessToken(
+            user_id=uuid.UUID(claims["sub"]),
+            issued_at=datetime.fromtimestamp(claims["iat"], UTC),
+        )
     except (jwt.InvalidTokenError, ValueError):
         return None
 
@@ -97,3 +106,12 @@ def hash_otp(user_id: uuid.UUID, code: str) -> str:
 
 def otp_matches(user_id: uuid.UUID, code: str, code_hash: str) -> bool:
     return hmac.compare_digest(hash_otp(user_id, code), code_hash)
+
+
+def generate_reset_token() -> str:
+    # 128 random bits: unlike a 6-digit code, it can't be guessed however often someone tries
+    return secrets.token_urlsafe(16)
+
+
+def hash_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()

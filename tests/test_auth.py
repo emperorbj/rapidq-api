@@ -26,7 +26,8 @@ def test_password_hash_round_trip() -> None:
 def test_access_token_round_trip() -> None:
     user_id = uuid.uuid4()
     token, expires_in = create_access_token(user_id)
-    assert decode_access_token(token) == user_id
+    decoded = decode_access_token(token)
+    assert decoded is not None and decoded.user_id == user_id
     assert expires_in == get_settings().access_token_expire_minutes * 60
 
 

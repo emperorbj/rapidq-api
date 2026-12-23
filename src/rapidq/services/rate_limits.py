@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from rapidq.core.errors import RateLimitError
-from rapidq.models import Project, RateLimitWindow
+from rapidq.models import AuthRateLimitWindow, Project, RateLimitWindow
 
 WINDOW = timedelta(minutes=1)
 WINDOW_RETENTION = timedelta(hours=1)
@@ -44,11 +44,12 @@ def count_submission(db: Session, project_id: uuid.UUID) -> None:
 
 def delete_old_windows(db: Session) -> int:
     cutoff = datetime.now(UTC) - WINDOW_RETENTION
-    result = cast(
-        CursorResult[Any],
-        db.execute(
-            delete(RateLimitWindow).where(RateLimitWindow.window_start < cutoff)
-        ),
-    )
+    deleted = 0
+    for model in (RateLimitWindow, AuthRateLimitWindow):
+        result = cast(
+            CursorResult[Any],
+            db.execute(delete(model).where(model.window_start < cutoff)),
+        )
+        deleted += result.rowcount
     db.commit()
-    return result.rowcount
+    return deleted

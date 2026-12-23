@@ -1,3 +1,4 @@
+import os
 import re
 import uuid
 from collections.abc import Callable, Iterator
@@ -10,6 +11,9 @@ from fastapi.testclient import TestClient
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Engine, create_engine, make_url
 from sqlalchemy.orm import Session
+
+# Must run before the app is imported: tests must not report to the developer's Sentry project
+os.environ["SENTRY_DSN"] = ""
 
 from rapidq.api.main import app
 from rapidq.aws import s3, sqs

@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,15 @@ from rapidq.services import api_keys as api_key_service
 
 DbSession = Annotated[Session, Depends(get_db)]
 
+
+def get_client_ip(request: Request) -> str:
+    # On Lambda this is the caller address AWS recorded. X-Forwarded-For is deliberately not
+    # read here, because callers can put anything in it.
+    return request.client.host if request.client else "unknown"
+
+
+ClientIp = Annotated[str, Depends(get_client_ip)]
+
 _bearer = HTTPBearer(auto_error=False)
 
 
@@ -19,9 +28,12 @@ def get_current_user(
     db: DbSession,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> User:
-    user_id = decode_access_token(credentials.credentials) if credentials else None
-    user = db.get(User, user_id) if user_id else None
-    if user is None:
+    token = decode_access_token(credentials.credentials) if credentials else None
+    user = db.get(User, token.user_id) if token else None
+    if token is None or user is None:
+        raise AuthenticationError("Not authenticated")
+    # A password change signs out every earlier login
+    if user.password_changed_at and token.issued_at < user.password_changed_at:
         raise AuthenticationError("Not authenticated")
     return user
 

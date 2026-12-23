@@ -1,14 +1,16 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+# Upper bound stops huge inputs from making Argon2 hashing a DoS vector
+NewPassword = Annotated[str, Field(min_length=8, max_length=128)]
 
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    # Upper bound stops huge inputs from making Argon2 hashing a DoS vector
-    password: str = Field(min_length=8, max_length=128)
+    password: NewPassword
 
 
 class LoginRequest(BaseModel):
@@ -38,3 +40,12 @@ class VerifyEmailRequest(BaseModel):
 
 class ResendVerificationRequest(BaseModel):
     email: EmailStr
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=128)
+    new_password: NewPassword

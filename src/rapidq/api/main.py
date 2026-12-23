@@ -1,6 +1,8 @@
+import sentry_sdk
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sentry_sdk.integrations.aws_lambda import AwsLambdaIntegration
 
 from rapidq.api.routes import (
     auth,
@@ -13,6 +15,29 @@ from rapidq.api.routes import (
 )
 from rapidq.core.config import get_settings, require_jwt_secret
 from rapidq.core.errors import AppError
+
+
+def init_sentry() -> None:
+    settings = get_settings()
+    dsn = settings.sentry_dsn.get_secret_value() if settings.sentry_dsn else ""
+    if not dsn:
+        return
+    sentry_sdk.init(
+        dsn=dsn,
+        environment=settings.environment,
+        # Sends pending errors before Lambda freezes the function; does nothing locally
+        integrations=[AwsLambdaIntegration()],
+        # Never send request bodies, user identity, local variables or SQL values
+        data_collection={
+            "user_info": False,
+            "http_bodies": [],
+            "stack_frame_variables": False,
+            "database_query_data": False,
+        },
+    )
+
+
+init_sentry()
 
 # Fail at startup, not on the first login, if the API is missing its signing secret
 require_jwt_secret()
