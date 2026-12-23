@@ -14,6 +14,14 @@ HANDLER_PATHS: dict[str, str] = {
     "detect_missing_values": "rapidq.handlers.data:detect_missing_values",
     "extract_document_text": "rapidq.handlers.documents:extract_document_text",
     "extract_document_metadata": "rapidq.handlers.documents:extract_document_metadata",
+    "generate_pdf_report": "rapidq.handlers.reports:generate_pdf_report",
+    "generate_invoice": "rapidq.handlers.reports:generate_invoice",
+    "generate_receipt": "rapidq.handlers.reports:generate_receipt",
+    "generate_excel_report": "rapidq.handlers.reports:generate_excel_report",
+    "generate_csv_report": "rapidq.handlers.reports:generate_csv_report",
+    "generate_word_document": "rapidq.handlers.word:generate_word_document",
+    "generate_offer_letter": "rapidq.handlers.word:generate_offer_letter",
+    "generate_employment_contract": "rapidq.handlers.word:generate_employment_contract",
 }
 
 # Loaded handlers; tests put stand-ins here

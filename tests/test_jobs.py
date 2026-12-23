@@ -85,6 +85,21 @@ def test_submit_rejects_invalid_jobs(
     assert expected in response.text
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [{"message": "a\x00b"}, {"message": "hi", "\x00": 1}],
+    ids=["in-value", "in-key"],
+)
+def test_nul_characters_are_rejected_not_a_server_error(
+    client: TestClient, key_headers: dict[str, str], payload: dict[str, Any]
+) -> None:
+    response = client.post(
+        "/v1/jobs", json={**ECHO, "payload": payload}, headers=key_headers
+    )
+    assert response.status_code == 422
+    assert "must not contain NUL" in response.text
+
+
 def test_oversized_payload_is_rejected(
     client: TestClient, key_headers: dict[str, str]
 ) -> None:

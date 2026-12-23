@@ -2,6 +2,8 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -125,6 +127,298 @@ class ExtractDocumentMetadataPayload(BaseModel):
     input_key: StorageKey
 
 
+# --- report generation -------------------------------------------------------
+
+MAX_TABLE_ROWS = 5000
+CellValue = str | int | float | bool | None
+ShortText = Annotated[str, Field(min_length=1, max_length=300)]
+
+
+def _check_row_widths(columns: list[str], rows: list[list[CellValue]]) -> None:
+    for number, row in enumerate(rows, start=1):
+        if len(row) != len(columns):
+            raise ValueError(
+                f"row {number} has {len(row)} values but there are {len(columns)} columns"
+            )
+
+
+class HeadingBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["heading"]
+    text: ShortText
+    level: int = Field(default=1, ge=1, le=3)
+
+
+class ParagraphBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["paragraph"]
+    text: str = Field(min_length=1, max_length=20000)
+
+
+class TableBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["table"]
+    columns: list[ShortText] = Field(min_length=1, max_length=30)
+    rows: list[list[CellValue]] = Field(max_length=MAX_TABLE_ROWS)
+
+    @model_validator(mode="after")
+    def rows_match_columns(self) -> Self:
+        _check_row_widths(self.columns, self.rows)
+        return self
+
+
+class KeyValue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: ShortText
+    value: str = Field(max_length=2000)
+
+
+class KeyValuesBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["key_values"]
+    items: list[KeyValue] = Field(min_length=1, max_length=100)
+
+
+ReportBlock = Annotated[
+    HeadingBlock | ParagraphBlock | TableBlock | KeyValuesBlock,
+    Field(discriminator="type"),
+]
+
+
+class GeneratePdfReportPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: ShortText
+    subtitle: str | None = Field(default=None, max_length=300)
+    author: str | None = Field(default=None, max_length=200)
+    blocks: list[ReportBlock] = Field(min_length=1, max_length=1000)
+    page_size: Literal["A4", "letter"] = "A4"
+    orientation: Literal["portrait", "landscape"] = "portrait"
+
+
+class Party(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: ShortText
+    address_lines: list[Annotated[str, Field(max_length=200)]] = Field(
+        default_factory=list, max_length=6
+    )
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=50)
+    tax_id: str | None = Field(default=None, max_length=50)
+
+
+class LineItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str = Field(min_length=1, max_length=500)
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
+    unit_price: Decimal = Field(ge=0, max_digits=14, decimal_places=4)
+    tax_rate_percent: Decimal = Field(
+        default=Decimal(0), ge=0, le=100, decimal_places=3
+    )
+
+
+class BillingPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    number: str = Field(min_length=1, max_length=64)
+    issue_date: date
+    # ISO 4217 code such as EUR or GHS; codes avoid symbols the built-in PDF fonts lack
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    seller: Party
+    buyer: Party
+    items: list[LineItem] = Field(min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class GenerateInvoicePayload(BillingPayload):
+    due_date: date | None = None
+    payment_details: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def due_after_issue(self) -> Self:
+        if self.due_date and self.due_date < self.issue_date:
+            raise ValueError("due_date must not be before issue_date")
+        return self
+
+
+class GenerateReceiptPayload(BillingPayload):
+    paid_at: datetime | date
+    payment_method: str = Field(min_length=1, max_length=100)
+
+
+class ExcelChart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["bar", "line"]
+    title: str | None = Field(default=None, max_length=200)
+    category_column: ShortText
+    value_columns: list[ShortText] = Field(min_length=1, max_length=5)
+
+
+class ExcelSheet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Excel's own limits: 31 characters, none of []:*?/\
+    name: str = Field(min_length=1, max_length=31, pattern=r"^[^\[\]:*?/\\]+$")
+    columns: list[ShortText] = Field(min_length=1, max_length=100)
+    rows: list[list[CellValue]] = Field(max_length=MAX_TABLE_ROWS)
+    # Columns that get a SUM formula in a totals row
+    totals: list[ShortText] = Field(default_factory=list)
+    chart: ExcelChart | None = None
+
+    @model_validator(mode="after")
+    def references_are_valid(self) -> Self:
+        _check_row_widths(self.columns, self.rows)
+        referenced = list(self.totals)
+        if self.chart:
+            referenced += [self.chart.category_column, *self.chart.value_columns]
+        unknown = [name for name in referenced if name not in self.columns]
+        if unknown:
+            raise ValueError(f"unknown columns referenced: {unknown}")
+        return self
+
+
+class GenerateExcelReportPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, max_length=200)
+    sheets: list[ExcelSheet] = Field(min_length=1, max_length=10)
+
+    @model_validator(mode="after")
+    def sheet_names_unique(self) -> Self:
+        names = [sheet.name.lower() for sheet in self.sheets]
+        if len(set(names)) != len(names):
+            raise ValueError("sheet names must be unique")
+        return self
+
+
+class GenerateCsvReportPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    columns: list[ShortText] = Field(min_length=1, max_length=100)
+    rows: list[list[CellValue]] = Field(max_length=MAX_TABLE_ROWS)
+    delimiter: Literal[",", ";", "\t"] = ","
+    # Stops spreadsheet apps from running cells like =HYPERLINK(...) as formulas
+    escape_formulas: bool = True
+
+    @model_validator(mode="after")
+    def rows_match_columns(self) -> Self:
+        _check_row_widths(self.columns, self.rows)
+        return self
+
+
+# --- Word documents ----------------------------------------------------------
+
+# Names usable as {{placeholders}} in .docx templates
+FieldName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")]
+FieldValues = dict[FieldName, Annotated[str, Field(max_length=5000)]]
+
+
+class GenerateWordDocumentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, max_length=300)
+    author: str | None = Field(default=None, max_length=200)
+    # Either build from blocks, or fill a .docx template from project storage
+    blocks: list[ReportBlock] | None = Field(
+        default=None, min_length=1, max_length=1000
+    )
+    template_key: StorageKey | None = None
+    fields: FieldValues = Field(default_factory=dict, max_length=200)
+
+    @model_validator(mode="after")
+    def one_source(self) -> Self:
+        if (self.blocks is None) == (self.template_key is None):
+            raise ValueError("give either blocks or template_key, not both")
+        if self.blocks is not None and self.fields:
+            raise ValueError("fields are only used with template_key")
+        return self
+
+
+class Salary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    period: Literal["year", "month", "hour"] = "year"
+
+
+class LetterPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    signatory_name: ShortText
+    signatory_title: ShortText
+    # The date printed on the letter; the generation date when omitted
+    letter_date: date | None = None
+    # A project .docx using these field names as {{placeholders}}; the built-in template when omitted
+    template_key: StorageKey | None = None
+    # Extra {{placeholders}} for a custom template
+    extra_fields: FieldValues = Field(default_factory=dict, max_length=100)
+
+    @model_validator(mode="after")
+    def extra_fields_do_not_shadow(self) -> Self:
+        clashes = sorted(set(self.extra_fields) & set(type(self).model_fields))
+        if clashes:
+            raise ValueError(f"extra_fields reuse built-in field names: {clashes}")
+        return self
+
+
+EmploymentType = Literal["full-time", "part-time", "fixed-term", "contract"]
+
+
+class GenerateOfferLetterPayload(LetterPayload):
+    company_name: ShortText
+    company_address: str | None = Field(default=None, max_length=500)
+    candidate_name: ShortText
+    candidate_address: str | None = Field(default=None, max_length=500)
+    job_title: ShortText
+    department: str | None = Field(default=None, max_length=200)
+    employment_type: EmploymentType = "full-time"
+    start_date: date
+    salary: Salary
+    work_location: str | None = Field(default=None, max_length=300)
+    reporting_to: str | None = Field(default=None, max_length=200)
+    benefits: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(
+        default_factory=list, max_length=20
+    )
+    offer_expires_on: date | None = None
+
+
+class GenerateEmploymentContractPayload(LetterPayload):
+    employer_name: ShortText
+    employer_address: str | None = Field(default=None, max_length=500)
+    employee_name: ShortText
+    employee_address: str | None = Field(default=None, max_length=500)
+    job_title: ShortText
+    duties: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(
+        default_factory=list, max_length=30
+    )
+    employment_type: EmploymentType = "full-time"
+    start_date: date
+    # Required for fixed-term contracts
+    end_date: date | None = None
+    probation_months: int = Field(default=0, ge=0, le=12)
+    work_location: ShortText
+    hours_per_week: Decimal = Field(gt=0, le=80, decimal_places=1)
+    salary: Salary
+    pay_frequency: Literal["weekly", "fortnightly", "monthly"] = "monthly"
+    annual_leave_days: int = Field(ge=0, le=365)
+    notice_period: str = Field(min_length=1, max_length=100, examples=["one month"])
+    governing_law: str | None = Field(
+        default=None, max_length=200, examples=["the laws of Ghana"]
+    )
+
+    @model_validator(mode="after")
+    def term_dates(self) -> Self:
+        if self.employment_type == "fixed-term" and self.end_date is None:
+            raise ValueError("end_date is required for a fixed-term contract")
+        if self.end_date and self.end_date <= self.start_date:
+            raise ValueError("end_date must be after start_date")
+        return self
+
+
 @dataclass(frozen=True)
 class JobTypeSpec:
     name: str
@@ -197,6 +491,86 @@ JOB_TYPES: dict[str, JobTypeSpec] = {
             worker_type="documents",
             payload_model=ExtractDocumentMetadataPayload,
             default_timeout_seconds=30,
+            max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_pdf_report",
+            description="Builds a PDF report from headings, paragraphs, tables and key-value blocks.",
+            worker_type="documents",
+            payload_model=GeneratePdfReportPayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_invoice",
+            description="Builds an invoice PDF; subtotal, tax and total are calculated from the line items.",
+            worker_type="documents",
+            payload_model=GenerateInvoicePayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_receipt",
+            description="Builds a payment receipt PDF; totals are calculated from the line items.",
+            worker_type="documents",
+            payload_model=GenerateReceiptPayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_excel_report",
+            description="Builds a formatted .xlsx workbook with optional SUM totals rows and charts.",
+            worker_type="documents",
+            payload_model=GenerateExcelReportPayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_csv_report",
+            description="Builds a CSV file from columns and rows, escaping cells that spreadsheets would run as formulas.",
+            worker_type="documents",
+            payload_model=GenerateCsvReportPayload,
+            default_timeout_seconds=30,
+            max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_word_document",
+            description="Builds a .docx from blocks, or fills {{placeholders}} in a .docx template from project storage.",
+            worker_type="documents",
+            payload_model=GenerateWordDocumentPayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_offer_letter",
+            description="Builds an offer letter .docx from a built-in template or a project template.",
+            worker_type="documents",
+            payload_model=GenerateOfferLetterPayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_employment_contract",
+            description="Builds an employment contract .docx from a built-in sample template (needs legal review) or a project template.",
+            worker_type="documents",
+            payload_model=GenerateEmploymentContractPayload,
+            default_timeout_seconds=60,
             max_timeout_seconds=270,
             default_max_attempts=3,
             idempotent=True,

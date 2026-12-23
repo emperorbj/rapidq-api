@@ -34,7 +34,9 @@ data = [
     "openpyxl>=3.1",
 ]
 documents = [
+    "openpyxl>=3.1",
     "pypdf[crypto]>=5",
+    "python-docx>=1.1",
     "reportlab>=4",
 ]
 dev = [

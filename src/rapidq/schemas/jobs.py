@@ -19,6 +19,16 @@ MAX_PAYLOAD_BYTES = 256 * 1024
 MAX_SCHEDULE_AHEAD = timedelta(days=30)
 
 
+def _contains_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_contains_nul(k) or _contains_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_contains_nul(item) for item in value)
+    return False
+
+
 def _format_payload_errors(exc: ValidationError) -> str:
     return "; ".join(
         f"payload.{'.'.join(str(p) for p in err['loc']) or '<root>'}: {err['msg']}"
@@ -58,6 +68,9 @@ class JobCreate(BaseModel):
         # Size check runs first so oversized payloads are rejected before deeper parsing
         if len(json.dumps(self.payload).encode()) > MAX_PAYLOAD_BYTES:
             raise ValueError(f"Payload exceeds {MAX_PAYLOAD_BYTES // 1024} KB")
+        # Postgres JSONB cannot store U+0000, so it would fail later as a 500
+        if _contains_nul(self.payload):
+            raise ValueError("Payload must not contain NUL (\\u0000) characters")
         try:
             validated = spec.payload_model.model_validate(self.payload)
         except ValidationError as exc:
