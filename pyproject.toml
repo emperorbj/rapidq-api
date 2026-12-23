@@ -47,6 +47,9 @@ dev = [
     "types-openpyxl>=3.1.5.20261220",
     "types-reportlab>=5.1.3.20261221",
 ]
+images = [
+    "pillow>=11",
+]
 
 [tool.uv]
 # Local development and tests get every group

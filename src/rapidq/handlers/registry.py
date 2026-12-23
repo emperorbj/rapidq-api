@@ -22,6 +22,10 @@ HANDLER_PATHS: dict[str, str] = {
     "generate_word_document": "rapidq.handlers.word:generate_word_document",
     "generate_offer_letter": "rapidq.handlers.word:generate_offer_letter",
     "generate_employment_contract": "rapidq.handlers.word:generate_employment_contract",
+    "resize_image": "rapidq.handlers.images:resize_image",
+    "compress_image": "rapidq.handlers.images:compress_image",
+    "convert_image": "rapidq.handlers.images:convert_image",
+    "generate_thumbnail": "rapidq.handlers.images:generate_thumbnail",
 }
 
 # Loaded handlers; tests put stand-ins here

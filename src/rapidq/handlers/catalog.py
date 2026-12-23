@@ -419,6 +419,68 @@ class GenerateEmploymentContractPayload(LetterPayload):
         return self
 
 
+# --- images ------------------------------------------------------------------
+
+ImageFormat = Literal["jpeg", "png", "webp"]
+# Lossy formats only; PNG is always lossless
+Quality = Annotated[int, Field(ge=1, le=100)]
+Dimension = Annotated[int, Field(ge=1, le=10000)]
+
+
+class ImagePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    input_key: StorageKey
+    # The input's format when it is JPEG, PNG or WebP, otherwise PNG
+    format: ImageFormat | None = None
+    quality: Quality = 85
+    # Photo metadata (EXIF) can include the GPS location it was taken at
+    keep_metadata: bool = False
+    # Fills transparent areas when saving to JPEG, which has no transparency
+    background: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class ResizeImagePayload(ImagePayload):
+    width: Dimension | None = None
+    height: Dimension | None = None
+    # fit: keep the shape inside width x height; fill: crop to exactly width x height
+    mode: Literal["fit", "fill"] = "fit"
+    allow_upscale: bool = False
+
+    @model_validator(mode="after")
+    def needs_a_size(self) -> Self:
+        if self.width is None and self.height is None:
+            raise ValueError("give width, height or both")
+        if self.mode == "fill" and (self.width is None or self.height is None):
+            raise ValueError("mode 'fill' needs both width and height")
+        return self
+
+
+class CompressImagePayload(ImagePayload):
+    quality: Quality = 75
+    # Shrinks the longest side to this many pixels first
+    max_dimension: Dimension | None = None
+
+
+class ConvertImagePayload(ImagePayload):
+    format: ImageFormat
+
+
+class GenerateThumbnailPayload(ImagePayload):
+    format: ImageFormat | None = "webp"
+    sizes: list[Annotated[int, Field(ge=16, le=2048)]] = Field(
+        default_factory=lambda: [128, 256, 512], min_length=1, max_length=8
+    )
+    # Crop to a centred square instead of keeping the shape
+    square: bool = False
+
+    @model_validator(mode="after")
+    def sizes_unique(self) -> Self:
+        if len(set(self.sizes)) != len(self.sizes):
+            raise ValueError("sizes must be unique")
+        return self
+
+
 @dataclass(frozen=True)
 class JobTypeSpec:
     name: str
@@ -572,6 +634,46 @@ JOB_TYPES: dict[str, JobTypeSpec] = {
             payload_model=GenerateEmploymentContractPayload,
             default_timeout_seconds=60,
             max_timeout_seconds=270,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="resize_image",
+            description="Resizes an image to fit within or fill a width x height box.",
+            worker_type="images",
+            payload_model=ResizeImagePayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=100,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="compress_image",
+            description="Re-encodes an image at a lower quality, optionally capping its longest side.",
+            worker_type="images",
+            payload_model=CompressImagePayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=100,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="convert_image",
+            description="Converts an image between JPEG, PNG and WebP.",
+            worker_type="images",
+            payload_model=ConvertImagePayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=100,
+            default_max_attempts=3,
+            idempotent=True,
+        ),
+        JobTypeSpec(
+            name="generate_thumbnail",
+            description="Creates thumbnails at one or more sizes, optionally square-cropped.",
+            worker_type="images",
+            payload_model=GenerateThumbnailPayload,
+            default_timeout_seconds=60,
+            max_timeout_seconds=100,
             default_max_attempts=3,
             idempotent=True,
         ),
