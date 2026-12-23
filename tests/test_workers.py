@@ -29,6 +29,9 @@ def test_workers_endpoint_requires_an_api_key(client: TestClient) -> None:
     assert client.get("/v1/workers").status_code == 401
 
 
+EMPTY_LANE = {"waiting": 0, "in_flight": 0, "delayed": 0}
+
+
 def test_worker_type_with_no_history(
     client: TestClient, key_headers: dict[str, str]
 ) -> None:
@@ -41,6 +44,7 @@ def test_worker_type_with_no_history(
             "running_jobs": 0,
             "invocations_last_hour": 0,
             "outcomes_last_hour": {},
+            "queues": {lane: EMPTY_LANE for lane in ("high", "standard", "dlq")},
         }
         for worker_type in ("data", "documents", "images", "email")
     ]

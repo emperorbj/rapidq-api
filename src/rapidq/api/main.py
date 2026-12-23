@@ -1,7 +1,16 @@
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from rapidq.api.routes import auth, files, jobs, projects, workers
+from rapidq.api.routes import (
+    auth,
+    files,
+    jobs,
+    metrics,
+    project_jobs,
+    projects,
+    workers,
+)
 from rapidq.core.config import get_settings, require_jwt_secret
 from rapidq.core.errors import AppError
 
@@ -9,10 +18,19 @@ from rapidq.core.errors import AppError
 require_jwt_secret()
 
 app = FastAPI(title=get_settings().app_name)
+# Lets the browser dashboard on another origin call the API; tokens go in headers, not cookies
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().cors_origins,
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+)
 app.include_router(auth.router)
 app.include_router(projects.router)
+app.include_router(project_jobs.router)
 app.include_router(jobs.router)
 app.include_router(workers.router)
+app.include_router(metrics.router)
 app.include_router(files.router)
 
 

@@ -53,18 +53,24 @@ def get_job(job_id: uuid.UUID, api_key: CurrentApiKey, db: DbSession) -> Job:
 def cancel_job(
     job_id: uuid.UUID, api_key: CurrentApiKey, db: DbSession
 ) -> ApiResponse[JobResponse]:
-    job = job_service.cancel_job(db, api_key.project_id, job_id)
-    message = "Job cancelled. It will not be processed."
-    if job.status == JobStatus.ACTIVE:
-        message = "Cancellation requested. The running job will stop at its next check."
-    return ApiResponse(message=message, data=JobResponse.model_validate(job))
+    return cancelled(job_service.cancel_job(db, api_key.project_id, job_id))
 
 
 @router.post("/{job_id}/retry")
 def retry_job(
     job_id: uuid.UUID, api_key: CurrentApiKey, db: DbSession
 ) -> ApiResponse[JobResponse]:
-    job = job_service.retry_job(db, api_key.project_id, job_id)
+    return retried(job_service.retry_job(db, api_key.project_id, job_id))
+
+
+def cancelled(job: Job) -> ApiResponse[JobResponse]:
+    message = "Job cancelled. It will not be processed."
+    if job.status == JobStatus.ACTIVE:
+        message = "Cancellation requested. The running job will stop at its next check."
+    return ApiResponse(message=message, data=JobResponse.model_validate(job))
+
+
+def retried(job: Job) -> ApiResponse[JobResponse]:
     return ApiResponse(
         message="Job re-queued with a fresh set of attempts.",
         data=JobResponse.model_validate(job),

@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     sqs_queue_url_prefix: str | None = None
     # Holds job input and output files under {project_id}/
     s3_bucket_name: str | None = None
+    # Browser origins allowed to call the API, e.g. ["http://localhost:3000"]
+    cors_origins: list[str] = []
 
     @field_validator("database_url", "migration_database_url")
     @classmethod

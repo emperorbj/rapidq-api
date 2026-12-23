@@ -112,6 +112,20 @@ def sqs_messages(monkeypatch: pytest.MonkeyPatch) -> list[SentJobMessage]:
     return sent
 
 
+QueueDepths = dict[str, dict[str, int] | None]
+
+
+@pytest.fixture(autouse=True)
+def queue_depths(monkeypatch: pytest.MonkeyPatch) -> QueueDepths:
+    depths: QueueDepths = {
+        f"{worker_type}-{lane}": {"waiting": 0, "in_flight": 0, "delayed": 0}
+        for worker_type in ("data", "documents", "images", "email")
+        for lane in ("high", "standard", "dlq")
+    }
+    monkeypatch.setattr(sqs, "queue_depths", lambda: depths)
+    return depths
+
+
 @dataclass
 class StoredObject:
     body: bytes

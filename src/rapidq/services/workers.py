@@ -5,12 +5,14 @@ from typing import Any, cast, get_args
 from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.orm import Session
 
+from rapidq.aws import sqs
 from rapidq.handlers.catalog import JOB_TYPES, WorkerType
 from rapidq.models import Job, JobStatus, WorkerInvocation
-from rapidq.schemas.workers import WorkerTypeStatus
+from rapidq.schemas.workers import QueueDepths, WorkerTypeStatus
 
 INVOCATION_RETENTION = timedelta(days=7)
 RECENT_WINDOW = timedelta(hours=1)
+LANES = ("high", "standard", "dlq")
 
 
 def start_invocation(
@@ -80,6 +82,10 @@ def worker_statuses(db: Session) -> list[WorkerTypeStatus]:
         spec = JOB_TYPES.get(job_type)
         if spec:
             running[spec.worker_type] = running.get(spec.worker_type, 0) + count
+    try:
+        depths = sqs.queue_depths()
+    except sqs.QueueNotConfiguredError:
+        depths = None
     return [
         WorkerTypeStatus(
             worker_type=worker_type,
@@ -87,6 +93,11 @@ def worker_statuses(db: Session) -> list[WorkerTypeStatus]:
             running_jobs=running.get(worker_type, 0),
             invocations_last_hour=sum(outcomes.get(worker_type, {}).values()),
             outcomes_last_hour=outcomes.get(worker_type, {}),
+            queues=QueueDepths.model_validate(
+                {lane: depths[f"{worker_type}-{lane}"] for lane in LANES}
+            )
+            if depths is not None
+            else None,
         )
         for worker_type in get_args(WorkerType)
     ]

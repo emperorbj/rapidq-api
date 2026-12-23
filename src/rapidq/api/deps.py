@@ -50,3 +50,18 @@ def get_api_key(
 
 
 CurrentApiKey = Annotated[ApiKey, Depends(get_api_key)]
+
+
+def require_api_key_or_user(
+    db: DbSession,
+    key: Annotated[str | None, Depends(_api_key_header)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> None:
+    # For platform-wide data that both API clients and the dashboard may read
+    if key:
+        api_key_service.authenticate_api_key(db, key)
+        return
+    get_verified_user(get_current_user(db, credentials))
+
+
+ApiKeyOrUser = Annotated[None, Depends(require_api_key_or_user)]
