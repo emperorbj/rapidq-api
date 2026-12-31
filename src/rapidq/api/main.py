@@ -1,7 +1,7 @@
 import sentry_sdk
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from sentry_sdk.integrations.aws_lambda import AwsLambdaIntegration
 
 from rapidq.api.routes import (
@@ -69,3 +69,13 @@ async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
 @app.get("/health", include_in_schema=False)
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+# Proves to Panga that we own this host; the code is public by design, not a secret
+@app.get(
+    "/.well-known/panga-verification.txt",
+    include_in_schema=False,
+    response_class=PlainTextResponse,
+)
+def panga_verification() -> str:
+    return "panga-RwFe3tm8KdCm8OHHRlJCmGG-s0drPJsQ1gqlXRn4wCk"
